@@ -1,4 +1,4 @@
-
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -37,8 +37,14 @@ class _WeatherDirectionMapScreenState
   bool _isLoadingCities = false;
   int _selectedHoursAhead = 0;
   bool _showSectorHint = true;
+  bool _showWorldHint = false;
+  Timer? _worldHintTimer;
 
   late List<DirectionWeatherResult> _weatherResults;
+  late double _startLat;
+  late double _startLon;
+
+  bool _isPickingLocation = false;
 
   bool _isLoadingWeather = false;
   bool _showWeatherAd = false;
@@ -63,6 +69,8 @@ class _WeatherDirectionMapScreenState
   @override
   void initState() {
     super.initState();
+    _startLat = widget.startLat;
+    _startLon = widget.startLon;
     Future.delayed(const Duration(seconds: 8), () {
       if (mounted) {
         setState(() {
@@ -111,6 +119,7 @@ class _WeatherDirectionMapScreenState
 
   @override
   void dispose() {
+    _worldHintTimer?.cancel();
     _weatherRequestId++;
     _cityRequestId++;
 
@@ -275,8 +284,8 @@ class _WeatherDirectionMapScreenState
 
       // Atkārtojam tikai trūkstošos virzienus.
       final recovered = await service.getDirections(
-        startLat: widget.startLat,
-        startLon: widget.startLon,
+        startLat: _startLat,
+        startLon: _startLon,
         languageCode: AppLanguageService.language.value,
         distanceKm: 100,
         hoursAhead: hoursAhead,
@@ -325,10 +334,14 @@ class _WeatherDirectionMapScreenState
   // PROGNOZES LAIKA PĀRSLĒGŠANA
   // ============================================================
 
-  Future<void> _changeWeatherHour(int hoursAhead) async {
+  Future<void> _changeWeatherHour(
+      int hoursAhead, {
+        bool forceReload = false,
+      }) async {
     if (_isLoadingWeather) return;
 
-    final isRetry = _selectedHoursAhead == hoursAhead;
+    final isRetry =
+        !forceReload && _selectedHoursAhead == hoursAhead;
 
     if (isRetry && _weatherResults.length == 8) {
       return;
@@ -349,8 +362,8 @@ class _WeatherDirectionMapScreenState
       final service = WeatherDirectionService();
 
       final results = await service.getBestDirections(
-        startLat: widget.startLat,
-        startLon: widget.startLon,
+        startLat: _startLat,
+        startLon: _startLon,
         languageCode: AppLanguageService.language.value,
         distanceKm: 100,
         hoursAhead: hoursAhead,
@@ -410,8 +423,8 @@ class _WeatherDirectionMapScreenState
 
     try {
       final startPoint = LatLng(
-        widget.startLat,
-        widget.startLon,
+        _startLat,
+        _startLon,
       );
 
       final searchCenter = _destinationPoint(
@@ -429,8 +442,8 @@ class _WeatherDirectionMapScreenState
 
       final sectorCities = cities.where((city) {
         final cityBearing = _bearingBetween(
-          widget.startLat,
-          widget.startLon,
+          startPoint.latitude,
+          startPoint.longitude,
           city.lat,
           city.lon,
         );
@@ -1538,13 +1551,75 @@ class _WeatherDirectionMapScreenState
 
   @override
   Widget build(BuildContext context) {
-    final center = LatLng(widget.startLat, widget.startLon);
+    final center = LatLng(_startLat, _startLon);
 
     return Scaffold(
       backgroundColor: const Color(0xFF090E1A),
       appBar: AppBar(
         backgroundColor: const Color(0xFF101522),
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            icon: const Icon(
+              Icons.my_location,
+              color: Color(0xFF17BEBB),
+            ),
+            onPressed: () {
+              if (_isLoadingWeather) return;
+
+              setState(() {
+                _startLat = widget.startLat;
+                _startLon = widget.startLon;
+                _isPickingLocation = false;
+                _showWorldHint = false;
+                _weatherResults = [];
+                _cities = [];
+                _cityRequestId++;
+              });
+
+              _mapController.move(
+                LatLng(_startLat, _startLon),
+                7.0,
+              );
+
+              _changeWeatherHour(
+                _selectedHoursAhead,
+                forceReload: true,
+              );
+            },
+          ),
+          IconButton(
+            icon: Icon(
+              _isPickingLocation
+                  ? Icons.close
+                  : Icons.public,
+              color: const Color(0xFF17BEBB),
+            ),
+            onPressed: () {
+              setState(() {
+                _isPickingLocation = !_isPickingLocation;
+                _showWorldHint = _isPickingLocation;
+              });
+              _worldHintTimer?.cancel();
+
+              if (_isPickingLocation) {
+                _worldHintTimer = Timer(const Duration(seconds: 5), () {
+                  if (!mounted) return;
+
+                  setState(() {
+                    _showWorldHint = false;
+                  });
+                });
+              }
+              if (_isPickingLocation) {
+                _mapController.move(
+                  LatLng(_startLat, _startLon),
+                  3.0,
+                );
+              }
+            },
+          ),
+        ],
         leading: Padding(
           padding: const EdgeInsets.all(5),
           child: AnimatedBuilder(
@@ -1601,8 +1676,26 @@ class _WeatherDirectionMapScreenState
             options: MapOptions(
               initialCenter: center,
               initialZoom: 7.0,
-              minZoom: 5,
+              minZoom: 2,
               maxZoom: 15,
+              onTap: (tapPosition, point) {
+                if (!_isPickingLocation || _isLoadingWeather) return;
+
+                setState(() {
+                  _startLat = point.latitude;
+                  _startLon = point.longitude;
+                  _weatherResults = [];
+                  _cities = [];
+                  _cityRequestId++;
+                });
+
+                _mapController.move(point, 7.0);
+
+                _changeWeatherHour(
+                  _selectedHoursAhead,
+                  forceReload: true,
+                );
+              },
             ),
             children: [
               TileLayer(
@@ -1622,7 +1715,7 @@ class _WeatherDirectionMapScreenState
               ),
             ],
           ),
-          if (_showSectorHint)
+          if (_isPickingLocation ? _showWorldHint : _showSectorHint)
           Positioned(
             top: 165,
             left: 0,
@@ -1642,9 +1735,20 @@ class _WeatherDirectionMapScreenState
                       width: 1,
                     ),
                   ),
-                  child: const Text(
-                    '👆 Tap a direction for weather details',
-                    style: TextStyle(
+                  child: Text(
+                    _isPickingLocation
+                        ? AppLanguageService.tr(
+                      lv: '🌍 Izvēlies jebkuru vietu kartē',
+                      en: '🌍 Tap anywhere on the map',
+                    )
+                        : AppLanguageService.tr(
+                      lv: '👆 Pieskaries virzienam laikapstākļu informācijai\n'
+                          '🌍 Nospied globusu, lai izpētītu pasauli',
+                      en: '👆 Tap a direction for weather details\n'
+                          '🌍 Tap the globe to explore worldwide',
+                    ),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
                       color: Colors.white,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,

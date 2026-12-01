@@ -51,10 +51,13 @@ android {
         debug {
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-DEV"
+
+            manifestPlaceholders["analyticsCollectionEnabled"] = "false"
         }
 
         release {
             signingConfig = signingConfigs.getByName("release")
+            manifestPlaceholders["analyticsCollectionEnabled"] = "true"
         }
     }
 }

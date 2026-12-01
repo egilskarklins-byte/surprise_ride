@@ -1019,7 +1019,7 @@ class _AlongRouteMapScreenState extends State<AlongRouteMapScreen>
                     ),
 
                     // Create route tagad dzīvo pašā draggable panelī
-                    if (_selectedRoutePois.isNotEmpty && _sheetController.size > 0.50)
+                    if (_selectedRoutePois.isNotEmpty)
                       SafeArea(
                         top: false,
                         child: Padding(
@@ -1031,7 +1031,7 @@ class _AlongRouteMapScreenState extends State<AlongRouteMapScreen>
                           ),
                           child: SizedBox(
                             width: double.infinity,
-                            height: 58,
+                            height: 50,
                             child: ElevatedButton.icon(
                               onPressed: () async {
                                 final updatedPois =
