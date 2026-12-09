@@ -1652,7 +1652,7 @@ class _WeatherDirectionMapScreenState
                       color: Colors.white,
                     ),
                   ),
-                  onPressed: () => Navigator.of(context).maybePop(),
+                  onPressed: () => Navigator.of(context).pop(true),
                 ),
               );
             },
