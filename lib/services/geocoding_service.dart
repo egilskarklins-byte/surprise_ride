@@ -18,6 +18,17 @@ class PlaceSuggestion {
 class GeocodingService {
   static const String _geoapifyApiKey =
   String.fromEnvironment('GEOAPIFY_API_KEY');
+  static const Duration _cacheTtl = Duration(minutes: 30);
+  static const int _maxCacheEntries = 200;
+
+  static final _searchCache =
+  <String, List<PlaceSuggestion>>{};
+
+  static final _cacheTimes =
+  <String, DateTime>{};
+
+  static final _pendingSearches =
+  <String, Future<({List<PlaceSuggestion> results, bool cacheable})>>{};
   static const List<_LocalPlace> _localPlaces = [
     _LocalPlace('Rīga, Latvia', LatLon(56.9496, 24.1052)),
     _LocalPlace('Liepāja, Latvia', LatLon(56.5047, 21.0108)),
@@ -55,49 +66,89 @@ class GeocodingService {
     _LocalPlace('Salacgrīva, Latvia', LatLon(57.7531, 24.3589)),
     _LocalPlace('Pāvilosta, Latvia', LatLon(56.8879, 21.1859)),
   ];
-
   Future<List<PlaceSuggestion>> search(
       String query, {
         LatLon? biasCenter,
       }) async {
     final q = query.trim();
-    print('GEOCODING SEARCH START: $q');
     if (q.length < 2) return [];
 
-    final localResults = _searchLocalPlaces(q);
+    final key =
+        '${q.toLowerCase()}|${biasCenter?.lat}|${biasCenter?.lon}';
 
-    var photonResults = <PlaceSuggestion>[];
+    final cached = _searchCache[key];
+    final cachedAt = _cacheTimes[key];
+
+    if (cached != null &&
+        cachedAt != null &&
+        DateTime.now().difference(cachedAt) < _cacheTtl) {
+      print('GEOCODING CACHE HIT: $q');
+      return List<PlaceSuggestion>.of(cached);
+    }
+
+    _searchCache.remove(key);
+    _cacheTimes.remove(key);
+
+    final pending = _pendingSearches[key];
+    if (pending != null) {
+      print('GEOCODING PENDING HIT: $q');
+      return List<PlaceSuggestion>.of((await pending).results);
+    }
+
+    final future = _searchUncached(
+      q,
+      biasCenter: biasCenter,
+    );
+
+    _pendingSearches[key] = future;
+
     try {
-      photonResults = await _searchGeoapify(
+      final outcome = await future;
+      final results = outcome.results;
+
+      if (outcome.cacheable && results.isNotEmpty) {
+        if (_searchCache.length >= _maxCacheEntries) {
+          final oldestKey = _searchCache.keys.first;
+          _searchCache.remove(oldestKey);
+          _cacheTimes.remove(oldestKey);
+        }
+
+        _searchCache[key] = List<PlaceSuggestion>.of(results);
+        _cacheTimes[key] = DateTime.now();
+      }
+
+      return results;
+    } finally {
+      _pendingSearches.remove(key);
+    }
+  }
+  Future<({List<PlaceSuggestion> results, bool cacheable})> _searchUncached(
+      String query, {
+        LatLon? biasCenter,
+      }) async {
+    final q = query.trim();
+    print('GEOCODING SEARCH START: $q');
+    if (q.length < 2) {
+      return (results: <PlaceSuggestion>[], cacheable: false);
+    }
+
+    final localResults = _searchLocalPlaces(q);
+    bool geoapifySucceeded = false;
+    var geoapifyResults = <PlaceSuggestion>[];
+    try {
+      geoapifyResults = await _searchGeoapify(
         query: q,
         biasCenter: biasCenter,
       );
+      geoapifySucceeded = true;
     } catch (e) {
       print('GEOAPIFY ERROR TYPE: ${e.runtimeType}');
     }
-    if (photonResults.isEmpty) {
-    try {
-      photonResults = await _searchPhoton(
-        query: _normalize(q),
-        originalQuery: q,
-        biasCenter: biasCenter,
-      );
 
-      if (photonResults.isEmpty) {
-        photonResults = await _searchPhoton(
-          query: '${_normalize(q)}, latvia',
-          originalQuery: '$q Latvia',
-          biasCenter: biasCenter,
-        );
-      }
-    } catch (e) {
-      print('Photon search error: $e');
-    }
-    }
     final merged = <PlaceSuggestion>[];
     final seen = <String>{};
 
-    for (final item in [...localResults, ...photonResults]) {
+    for (final item in [...localResults, ...geoapifyResults]) {
       final key =
           '${_normalize(item.name)}_${item.location.lat.toStringAsFixed(4)}_${item.location.lon.toStringAsFixed(4)}';
 
@@ -106,7 +157,7 @@ class GeocodingService {
       merged.add(item);
     }
 
-    return merged;
+    return (results: merged, cacheable: geoapifySucceeded);
   }
 
   List<PlaceSuggestion> _searchLocalPlaces(String query) {
@@ -134,7 +185,9 @@ class GeocodingService {
     required LatLon? biasCenter,
   }) async {
     print('GEOAPIFY KEY LENGTH: ${_geoapifyApiKey.length}');
-    if (_geoapifyApiKey.isEmpty) return [];
+    if (_geoapifyApiKey.isEmpty) {
+      throw StateError('Geoapify API key is missing');
+    }
 
     final params = <String, String>{
       'text': query,
@@ -156,14 +209,15 @@ class GeocodingService {
     );
     print('GEOAPIFY STATUS: ${res.statusCode}');
     if (res.statusCode != 200) {
-      print('GEOAPIFY RESPONSE: ${res.body.replaceAll(_geoapifyApiKey, '[REDACTED]')}');
-      return [];
+      throw Exception('Geoapify HTTP ${res.statusCode}');
     }
 
     final data = json.decode(res.body);
     final items = data['results'];
 
-    if (items is! List) return [];
+    if (items is! List) {
+      throw const FormatException('Invalid Geoapify response');
+    }
 
     final results = <PlaceSuggestion>[];
 
