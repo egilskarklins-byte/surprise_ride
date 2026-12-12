@@ -16,6 +16,8 @@ class PlaceSuggestion {
 }
 
 class GeocodingService {
+  static const String _geoapifyApiKey =
+  String.fromEnvironment('GEOAPIFY_API_KEY');
   static const List<_LocalPlace> _localPlaces = [
     _LocalPlace('Rīga, Latvia', LatLon(56.9496, 24.1052)),
     _LocalPlace('Liepāja, Latvia', LatLon(56.5047, 21.0108)),
@@ -59,31 +61,39 @@ class GeocodingService {
         LatLon? biasCenter,
       }) async {
     final q = query.trim();
+    print('GEOCODING SEARCH START: $q');
     if (q.length < 2) return [];
 
     final localResults = _searchLocalPlaces(q);
 
-    var photonResults = await _searchPhoton(
-      query: _normalize(q),
-      originalQuery: q,
-      biasCenter: biasCenter,
-    );
-
-    if (photonResults.isEmpty) {
-      photonResults = await _searchPhoton(
-        query: '${_normalize(q)}, latvia',
-        originalQuery: '$q Latvia',
-        biasCenter: biasCenter,
-      );
-    }
-
-    if (photonResults.isEmpty) {
-      photonResults = await _searchNominatim(
+    var photonResults = <PlaceSuggestion>[];
+    try {
+      photonResults = await _searchGeoapify(
         query: q,
         biasCenter: biasCenter,
       );
+    } catch (e) {
+      print('GEOAPIFY ERROR TYPE: ${e.runtimeType}');
     }
+    if (photonResults.isEmpty) {
+    try {
+      photonResults = await _searchPhoton(
+        query: _normalize(q),
+        originalQuery: q,
+        biasCenter: biasCenter,
+      );
 
+      if (photonResults.isEmpty) {
+        photonResults = await _searchPhoton(
+          query: '${_normalize(q)}, latvia',
+          originalQuery: '$q Latvia',
+          biasCenter: biasCenter,
+        );
+      }
+    } catch (e) {
+      print('Photon search error: $e');
+    }
+    }
     final merged = <PlaceSuggestion>[];
     final seen = <String>{};
 
@@ -119,7 +129,68 @@ class GeocodingService {
 
     return matches;
   }
+  Future<List<PlaceSuggestion>> _searchGeoapify({
+    required String query,
+    required LatLon? biasCenter,
+  }) async {
+    print('GEOAPIFY KEY LENGTH: ${_geoapifyApiKey.length}');
+    if (_geoapifyApiKey.isEmpty) return [];
 
+    final params = <String, String>{
+      'text': query,
+      'limit': '15',
+      'format': 'json',
+      'apiKey': _geoapifyApiKey,
+      if (biasCenter != null)
+        'bias': 'proximity:${biasCenter.lon},${biasCenter.lat}',
+    };
+
+    final uri = Uri.https(
+      'api.geoapify.com',
+      '/v1/geocode/autocomplete',
+      params,
+    );
+
+    final res = await http.get(uri).timeout(
+      const Duration(seconds: 4),
+    );
+    print('GEOAPIFY STATUS: ${res.statusCode}');
+    if (res.statusCode != 200) {
+      print('GEOAPIFY RESPONSE: ${res.body.replaceAll(_geoapifyApiKey, '[REDACTED]')}');
+      return [];
+    }
+
+    final data = json.decode(res.body);
+    final items = data['results'];
+
+    if (items is! List) return [];
+
+    final results = <PlaceSuggestion>[];
+
+    for (final item in items) {
+      if (item is! Map) continue;
+
+      final lat = item['lat'];
+      final lon = item['lon'];
+      final name = _clean(item['formatted']);
+
+      if (lat is! num || lon is! num || name.isEmpty) {
+        continue;
+      }
+
+      results.add(
+        PlaceSuggestion(
+          name: name,
+          location: LatLon(
+            lat.toDouble(),
+            lon.toDouble(),
+          ),
+        ),
+      );
+    }
+
+    return results;
+  }
   Future<List<PlaceSuggestion>> _searchPhoton({
     required String query,
     required String originalQuery,
@@ -139,7 +210,7 @@ class GeocodingService {
     );
 
     final res = await http.get(uri).timeout(
-      const Duration(seconds: 8),
+      const Duration(seconds: 4),
     );
 
     if (res.statusCode != 200) return [];

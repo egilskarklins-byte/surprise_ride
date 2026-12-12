@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'found_poi_map_screen.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart' as ll;
+import 'package:flutter_map_vector_tiles/flutter_map_vector_tiles.dart' as vt;
 import '../../models/geo.dart';
 import '../../models/poi.dart';
 import '../../services/app_language_service.dart';
 import '../../services/poi_history_service.dart';
 import '../../services/route_history_service.dart';
 import '../../services/simple_route_builder.dart';
-import 'surprise_route_screen.dart';
+import 'route_map_screen.dart';
 
 class SurprisePoiResultsScreen extends StatefulWidget {
   final List<Poi> pois;
@@ -36,10 +38,23 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
 
   Map<String, PoiHistoryEntry> _history = {};
   bool _hideVisited = false;
+  static const Color _panelColor = Color(0xE61B1028);
+  static const Color _accentColor = Color(0xFFE040FB);
+  static const Color _purpleColor = Color(0xFF914DFF);
+  bool _useOldMap = false;
+  final MapController _mapController = MapController();
+
+  late final Future<vt.Style> _mapStyleFuture;
+
+  final DraggableScrollableController _sheetController =
+  DraggableScrollableController();
 
   @override
   void initState() {
     super.initState();
+    _mapStyleFuture = vt.StyleReader(
+      uri: 'https://tiles.openfreemap.org/styles/liberty',
+    ).read();
 
     _mapPulseController = AnimationController(
       vsync: this,
@@ -60,17 +75,13 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
 
     _initHistory();
 
-    if (widget.openMapOnStart) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _openFoundPoiMap();
-        }
-      });
-    }
+
   }
   @override
   void dispose() {
     _mapPulseController.dispose();
+    _sheetController.dispose();
+    _mapController.dispose();
     super.dispose();
   }
 
@@ -84,28 +95,247 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
       _history = history;
     });
   }
-  Future<void> _openFoundPoiMap() async {
-    final selectedPoiId = await Navigator.push<String>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => FoundPoiMapScreen(
-          pois: filteredPois,
-          start: widget.start,
-          selectedCount: _selectedDurations.length,
-          totalHours: totalHours,
-          selectedPoiIds: _selectedDurations.keys.toSet(),
+  LatLngBounds get _mapBounds {
+    return LatLngBounds.fromPoints([
+      ll.LatLng(widget.start.lat, widget.start.lon),
+      ...widget.pois.map(
+            (poi) => ll.LatLng(
+          poi.location.lat,
+          poi.location.lon,
         ),
       ),
+    ]);
+  }
+  List<Marker> _buildPoiMarkers() {
+    return [
+      Marker(
+        point: ll.LatLng(
+          widget.start.lat,
+          widget.start.lon,
+        ),
+        width: 52,
+        height: 52,
+        child: const Icon(
+          Icons.my_location,
+          color: Colors.redAccent,
+          size: 36,
+        ),
+      ),
+      ...filteredPois.asMap().entries.map((entry) {
+        final poi = entry.value;
+        final number = entry.key + 1;
+        final isSelected =
+        _selectedDurations.containsKey(poi.id);
+
+        return Marker(
+          point: ll.LatLng(
+            poi.location.lat,
+            poi.location.lon,
+          ),
+          width: 42,
+          height: 42,
+          child: GestureDetector(
+            onTap: () => _selectDuration(poi),
+            child: Container(
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? _accentColor
+                    : _purpleColor,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white,
+                  width: 3,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.25),
+                    blurRadius: 8,
+                  ),
+                ],
+              ),
+              child: Text(
+                '$number',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        );
+      }),
+    ];
+  }
+  Widget _buildMap() {
+    return FlutterMap(
+      mapController: _mapController,
+      options: MapOptions(
+        initialCenter: ll.LatLng(
+          widget.start.lat,
+          widget.start.lon,
+        ),
+        initialZoom: 11,
+        initialCameraFit: widget.pois.isEmpty
+            ? null
+            : CameraFit.bounds(
+          bounds: _mapBounds,
+          padding: const EdgeInsets.fromLTRB(
+            40, 80, 40, 160,
+          ),
+        ),
+      ),
+      children: [
+        TileLayer(
+          urlTemplate:
+          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+          userAgentPackageName: 'lv.surpriseride.app',
+        ),
+        MarkerLayer(
+          markers: _buildPoiMarkers(),
+        ),
+      ],
     );
+  }
+  Widget _buildPoiPanel() {
+    return DraggableScrollableSheet(
+      controller: _sheetController,
+      initialChildSize: 0.28,
+      minChildSize: 0.28,
+      maxChildSize: 0.72,
+      snap: true,
+      snapSizes: const [0.28, 0.72],
+      builder: (context, scrollController) {
+        return Container(
+          decoration: const BoxDecoration(
+            color: _panelColor,
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(38),
+            ),
+          ),
+          child: ListView(
+            controller: scrollController,
+            padding: const EdgeInsets.fromLTRB(
+              16, 10, 16, 16,
+            ),
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: Colors.white38,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                AppLanguageService.tr(
+                  lv: 'Izvēlies vietas',
+                  en: 'Choose places',
+                ),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                AppLanguageService.tr(
+                  lv: 'Atrasti: ${filteredPois.length} | Izvēlēti: ${_selectedDurations.length}',
+                  en: 'Found: ${filteredPois.length} | Selected: ${_selectedDurations.length}',
+                ),
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 14,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                AppLanguageService.tr(
+                  lv: 'Apskates laiks: ${(totalHours * 60).round()} min',
+                  en: 'Visit time: ${(totalHours * 60).round()} min',
+                ),
+                style: const TextStyle(
+                  color: _accentColor,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  AppLanguageService.tr(
+                    lv: 'Slēpt apmeklētos',
+                    en: 'Hide visited',
+                  ),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                  ),
+                ),
+                value: _hideVisited,
+                activeThumbColor: _accentColor,
+                onChanged: (value) {
+                  setState(() {
+                    _hideVisited = value;
+                  });
+                },
+              ),
+              const SizedBox(height: 8),
+              ...filteredPois.asMap().entries.map((entry) {
+                final poi = entry.value;
+                final number = entry.key + 1;
+                final isSelected =
+                _selectedDurations.containsKey(poi.id);
 
-    if (selectedPoiId == null) return;
-    if (!mounted) return;
-
-    final poi = filteredPois.firstWhere(
-          (p) => p.id == selectedPoiId,
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.07),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: isSelected
+                          ? _accentColor
+                          : _purpleColor.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: isSelected
+                          ? _accentColor
+                          : _purpleColor,
+                      foregroundColor: Colors.white,
+                      child: Text('$number'),
+                    ),
+                    title: Text(
+                      poi.name,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    trailing: Icon(
+                      isSelected
+                          ? Icons.check_circle
+                          : Icons.add_circle_outline,
+                      color: isSelected
+                          ? _accentColor
+                          : Colors.white70,
+                    ),
+                    onTap: () => _selectDuration(poi),
+                  ),
+                );
+              }),
+            ],
+          ),
+        );
+      },
     );
-
-    await _selectDuration(poi);
   }
   double get totalHours {
     return _selectedDurations.values.fold(0.0, (a, b) => a + b);
@@ -149,14 +379,44 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
   }
 
   Future<void> _selectDuration(Poi poi) async {
-    final result = await showDialog<double>(
+    final result = await showModalBottomSheet<double>(
       context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF21182E),
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(32),
+        ),
+      ),
       builder: (context) {
-        return AlertDialog(
-          title: Text(poi.name),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
+        return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    poi.name,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    AppLanguageService.tr(
+                      lv: 'Izvēlies apmeklējuma ilgumu',
+                      en: 'Choose visit duration',
+                    ),
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
               _optionButton(
                 AppLanguageService.tr(
                   lv: 'Uzmest aci (~15 min)',
@@ -205,6 +465,7 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
                             en: 'A full visit to this place may take more than 90 minutes.',
                           ),
                           style: const TextStyle(
+                            color: Color(0xFFFFCC80),
                             fontSize: 13,
                             height: 1.3,
                             fontWeight: FontWeight.w600,
@@ -217,6 +478,7 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
               ],
             ],
           ),
+            ),
         );
       },
     );
@@ -268,6 +530,21 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
       context: context,
       builder: (context) {
         return AlertDialog(
+          backgroundColor: const Color(0xFF21182D),
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(26),
+          ),
+          titleTextStyle: const TextStyle(
+            color: Colors.white,
+            fontSize: 22,
+            fontWeight: FontWeight.w700,
+          ),
+          contentTextStyle: const TextStyle(
+            color: Colors.white70,
+            fontSize: 16,
+            height: 1.4,
+          ),
           title: Text(
             AppLanguageService.tr(
               lv: 'Iepriekš izmantots objekts',
@@ -277,6 +554,9 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
           content: Text(messages.join('\n\n')),
           actions: [
             TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFC084FC),
+              ),
               onPressed: () {
                 Navigator.pop(context);
               },
@@ -296,11 +576,27 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
   Widget _optionButton(String text, double value) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
-      child: ElevatedButton(
-        onPressed: () {
-          Navigator.pop(context, value);
-        },
-        child: Text(text),
+      child: SizedBox(
+        width: double.infinity,
+        height: 54,
+        child: ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF8B45F5),
+            foregroundColor: Colors.white,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+            textStyle: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          onPressed: () {
+            Navigator.pop(context, value);
+          },
+          child: Text(text),
+        ),
       ),
     );
   }
@@ -412,7 +708,7 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => SurpriseRouteScreen(
+        builder: (_) => RouteMapScreen(
           route: orderedSelectedRoute,
           start: widget.start,
           apiKey: '',
@@ -484,10 +780,11 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
           }
         },
         child: Scaffold(
-      backgroundColor: const Color(0xFFF7F4FB),
+          backgroundColor: const Color(0xFF171221),
       appBar: AppBar(
         elevation: 0,
         backgroundColor: Colors.transparent,
+        foregroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         titleSpacing: 0,
 
@@ -500,336 +797,29 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
             fontSize: 28,
             fontWeight: FontWeight.w700,
             letterSpacing: -0.5,
-            color: Colors.black87,
+            color: Colors.white,
           ),
         ),
 
-        actions: [
-          IconButton(
-            tooltip: AppLanguageService.tr(
-              lv: 'Skatīt kartē',
-              en: 'View on map',
-            ),
-            icon: ScaleTransition(
-              scale: _mapPulseAnimation,
-              child: Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF7C4DFF),
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF7C4DFF).withValues(alpha: 0.45),
-                      blurRadius: 14,
-                      spreadRadius: 3,
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  Icons.map_outlined,
-                  color: Colors.white,
-                  size: 27,
-                ),
-              ),
-            ),
-            onPressed: () async {
-              final selectedPoiId = await Navigator.push<String>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => FoundPoiMapScreen(
-                    pois: filteredPois,
-                    start: widget.start,
-                    selectedCount: _selectedDurations.length,
-                    totalHours: totalHours,
-                    selectedPoiIds: _selectedDurations.keys.toSet(),
-                  ),
-                ),
-              );
 
-              if (selectedPoiId == null) return;
-              if (!mounted) return;
-
-              final poi = filteredPois.firstWhere(
-                    (p) => p.id == selectedPoiId,
-              );
-
-              await _selectDuration(poi);
-            },
-          ),
-        ],
       ),
-          body: Column(
-        children: [
-          Container(
-            margin: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-            padding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 14,
-            ),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.85),
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: Colors.black.withValues(alpha: 0.05),
+          body: Stack(
+            children: [
+              Positioned.fill(
+                child: _buildMap(),
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.04),
-                  blurRadius: 14,
-                  offset: const Offset(0, 6),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: Colors.deepPurple.withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: const Icon(
-                        Icons.schedule,
-                        color: Colors.deepPurple,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      AppLanguageService.tr(
-                        lv: 'Kopējais laiks',
-                        en: 'Total time',
-                      ),
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-                Text(
-                  formatDurationHours(totalHours),
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.deepPurple,
-                  ),
-                ),
-              ],
-            ),
+              _buildPoiPanel(),
+            ],
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: FilterChip(
-                selected: _hideVisited,
-                avatar: Icon(
-                  _hideVisited ? Icons.visibility_off : Icons.visibility,
-                  size: 18,
-                ),
-                label: Text(
-                  AppLanguageService.tr(
-                    lv: 'Slēpt apmeklētos',
-                    en: 'Hide visited',
-                  ),
-                ),
-                onSelected: (value) {
-                  setState(() {
-                    _hideVisited = value;
-                  });
-                },
-              ),
-            ),
-          ),
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.only(bottom: 12),
-              itemCount: filteredPois.length,
-              itemBuilder: (context, index) {
-                final poi = filteredPois[index];
-                final mapNumber = index + 1;
-                final isSelected = _selectedDurations.containsKey(poi.id);
-                final isVisited = _isVisited(poi);
-
-                final tileColor = isSelected
-                    ? Colors.green.withValues(alpha: 0.10)
-                    : isVisited
-                    ? Colors.redAccent.withValues(alpha: 0.08)
-                    : Colors.white;
-
-                final subtitleParts = <String>[
-                  formatCategory(poi),
-                ];
-
-                if (isSelected) {
-                  subtitleParts.add(
-                    AppLanguageService.tr(
-                      lv: '✓ Izvēlēts',
-                      en: '✓ Selected',
-                    ),
-                  );
-                }
-
-                if (isVisited) {
-                  subtitleParts.add(
-                    AppLanguageService.tr(
-                      lv: '✓ Apmeklēts',
-                      en: '✓ Visited',
-                    ),
-                  );
-                }
-
-                return AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
-                  margin:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                  padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: tileColor,
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                      color: isSelected
-                          ? Colors.green.withValues(alpha: 0.28)
-                          : isVisited
-                          ? Colors.redAccent.withValues(alpha: 0.22)
-                          : Colors.black.withValues(alpha: 0.05),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.045),
-                        blurRadius: 16,
-                        offset: const Offset(0, 7),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(16),
-                          color: isSelected
-                              ? Colors.green.withValues(alpha: 0.12)
-                              : isVisited
-                              ? Colors.redAccent.withValues(alpha: 0.10)
-                              : Colors.deepPurple.withValues(alpha: 0.08),
-                        ),
-                        child: Center(
-                          child: Text(
-                            '$mapNumber',
-                            style: TextStyle(
-                              color: isSelected
-                                  ? Colors.green
-                                  : isVisited
-                                  ? Colors.redAccent
-                                  : Colors.deepPurple,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              poi.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 16,
-                                height: 1.15,
-                                fontWeight:
-                                isSelected ? FontWeight.w800 : FontWeight.w700,
-                                color: isVisited && !isSelected
-                                    ? Colors.redAccent.shade700
-                                    : Colors.black87,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Text(
-                              subtitleParts.join(' • '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: isSelected
-                                    ? Colors.green.shade700
-                                    : isVisited
-                                    ? Colors.redAccent.shade700
-                                    : Colors.black54,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      InkWell(
-                        borderRadius: BorderRadius.circular(18),
-                        onTap: () async {
-                          if (isSelected) {
-                            setState(() {
-                              _selectedDurations.remove(poi.id);
-                            });
-                          } else {
-                            await _selectDuration(poi);
-                          }
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 13,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(18),
-                            color: isSelected
-                                ? Colors.green.withValues(alpha: 0.12)
-                                : const Color(0xFF6C63FF)
-                                .withValues(alpha: 0.10),
-                          ),
-                          child: Text(
-                            isSelected
-                                ? '✓'
-                                : AppLanguageService.tr(
-                              lv: 'Izvēlēties',
-                              en: 'Select',
-                            ),
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: isSelected
-                                  ? Colors.green.shade700
-                                  : const Color(0xFF6C63FF),
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(14, 10, 14, 18),
         child: Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.92),
+            color: _panelColor,
             borderRadius: BorderRadius.circular(28),
             border: Border.all(
-              color: Colors.black.withValues(alpha: 0.05),
+              color: Colors.white.withValues(alpha: 0.12),
             ),
             boxShadow: [
               BoxShadow(
@@ -920,9 +910,10 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
                     ),
                   ),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.black87,
+                    foregroundColor: Colors.white,
+                    disabledForegroundColor: Colors.white38,
                     side: BorderSide(
-                      color: Colors.black.withValues(alpha: 0.08),
+                      color: Colors.white.withValues(alpha: 0.20),
                     ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(20),

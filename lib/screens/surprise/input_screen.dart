@@ -118,6 +118,7 @@ class _SurpriseInputScreenState extends State<SurpriseInputScreen>
 
   void _onStartSearchChanged(String value) {
     final query = value.trim();
+    debugPrint('INPUT SEARCH CHANGED: $query');
 
     _searchDebounce?.cancel();
     _searchRequestId++;
@@ -159,7 +160,8 @@ class _SurpriseInputScreenState extends State<SurpriseInputScreen>
           _startSuggestions = results.take(3).toList();
           _searchingStart = false;
         });
-      } catch (_) {
+      } catch (e) {
+        debugPrint('AUTOCOMPLETE ERROR: $e');
         if (!mounted || requestId != _searchRequestId) return;
 
         setState(() {
