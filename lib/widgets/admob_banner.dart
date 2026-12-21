@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import '../services/ad_consent_service.dart';
+import 'package:flutter/foundation.dart';
 
 class AdMobBanner extends StatefulWidget {
   const AdMobBanner({super.key});
@@ -13,6 +14,15 @@ class AdMobBanner extends StatefulWidget {
 class _AdMobBannerState extends State<AdMobBanner> {
   BannerAd? _bannerAd;
   bool _isLoaded = false;
+  static const bool _useProductionAds = bool.fromEnvironment(
+    'PRODUCTION_ADS',
+    defaultValue: false,
+  );
+
+  static String get _adUnitId =>
+      kReleaseMode && _useProductionAds
+          ? 'ca-app-pub-9221967299206056/3827870802'
+          : 'ca-app-pub-3940256099942544/6300978111';
 
   @override
   void initState() {
@@ -30,7 +40,7 @@ class _AdMobBannerState extends State<AdMobBanner> {
     debugPrint('📡 ADMOB BANNER: starting load');
 
     _bannerAd = BannerAd(
-      adUnitId: 'ca-app-pub-9221967299206056/3827870802',
+      adUnitId: _adUnitId,
       request: const AdRequest(),
       size: AdSize.banner,
       listener: BannerAdListener(

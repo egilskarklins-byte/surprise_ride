@@ -66,6 +66,55 @@ class GeocodingService {
     _LocalPlace('Salacgrīva, Latvia', LatLon(57.7531, 24.3589)),
     _LocalPlace('Pāvilosta, Latvia', LatLon(56.8879, 21.1859)),
   ];
+  Future<String?> reverseGeocode(LatLon location) async {
+    if (_geoapifyApiKey.isEmpty) return null;
+
+    try {
+      final uri = Uri.https(
+        'api.geoapify.com',
+        '/v1/geocode/reverse',
+        {
+          'lat': location.lat.toString(),
+          'lon': location.lon.toString(),
+          'format': 'json',
+          'apiKey': _geoapifyApiKey,
+        },
+      );
+
+      final res = await http.get(uri).timeout(
+        const Duration(seconds: 4),
+      );
+
+      if (res.statusCode != 200) return null;
+
+      final data = json.decode(res.body);
+      final items = data['results'];
+
+      if (items is! List || items.isEmpty) return null;
+
+      final item = items.first;
+
+      final place = [
+        item['village'],
+        item['town'],
+        item['city'],
+        item['municipality'],
+      ].map(_clean).firstWhere(
+            (value) => value.isNotEmpty,
+        orElse: () => '',
+      );
+
+      final country = _clean(item['country']);
+
+      if (place.isEmpty) return null;
+
+      return country.isEmpty
+          ? place
+          : '$place, $country';
+    } catch (_) {
+      return null;
+    }
+  }
   Future<List<PlaceSuggestion>> search(
       String query, {
         LatLon? biasCenter,

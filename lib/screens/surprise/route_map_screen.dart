@@ -6,6 +6,7 @@ import '../../services/app_language_service.dart';
 import '../../models/geo.dart';
 import '../../models/poi.dart';
 import '../../services/route_service.dart';
+import '../../services/drivable_access_service.dart';
 
 class RouteMapScreen extends StatefulWidget {
   final List<Poi> route;
@@ -25,6 +26,10 @@ class RouteMapScreen extends StatefulWidget {
 
 class _RouteMapScreenState extends State<RouteMapScreen> {
   late List<Poi> _route;
+  List<LatLon> _navigationWaypoints = [];
+  int _routeRequestId = 0;
+  final DrivableAccessService _drivableAccessService =
+  DrivableAccessService();
 
   List<ll.LatLng> _routePolyline = [];
   int _driveMinutes = 0;
@@ -40,19 +45,38 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
   }
 
   Future<void> _loadRoute() async {
-    final points = [
-      widget.start,
-      ..._route.map((p) => p.location),
-      widget.start,
-    ];
-
+    final requestId = ++_routeRequestId;
     setState(() {
       _loadingRouteStats = true;
     });
 
+    final points = <LatLon>[widget.start];
+
+    for (final poi in List<Poi>.from(_route)) {
+      if (!poi.needsDrivableAccess) {
+        points.add(poi.location);
+        continue;
+      }
+
+      final lookup = await _drivableAccessService
+          .findNearestDrivablePointDetailed(poi.location);
+
+      if (!mounted || requestId != _routeRequestId) return;
+
+      if (lookup.status == DrivableAccessLookupStatus.found &&
+          lookup.access != null) {
+        points.add(lookup.access!.point);
+      } else {
+        points.add(poi.location);
+      }
+    }
+
+    points.add(widget.start);
+    _navigationWaypoints = points.sublist(1, points.length - 1);
+
     final result = await _routeService.fetchDrivingRouteWithStats(points);
 
-    if (!mounted) return;
+    if (!mounted || requestId != _routeRequestId) return;
 
     setState(() {
       _routePolyline = result.points
@@ -66,10 +90,14 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
   }
 
   Future<void> _openGoogleMaps() async {
-    if (_route.isEmpty) return;
+    if (_route.isEmpty ||
+        _loadingRouteStats ||
+        _navigationWaypoints.isEmpty) {
+      return;
+    }
 
-    final waypoints = _route
-        .map((p) => '${p.location.lat},${p.location.lon}')
+    final waypoints = _navigationWaypoints
+        .map((p) => '${p.lat},${p.lon}')
         .join('|');
 
     final uri = Uri.https(
@@ -157,10 +185,10 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Colors.transparent,
         border: Border(
           bottom: BorderSide(
-            color: Colors.black.withValues(alpha: 0.08),
+            color: Colors.white.withValues(alpha: 0.12),
           ),
         ),
       ),
@@ -173,7 +201,8 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
               en: 'Estimated route time',
             ),
             style: const TextStyle(
-              fontSize: 15,
+              color: Colors.white,
+              fontSize: 17,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -192,11 +221,19 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                   lv: '🚗 Braukšana: ~${_formatMinutes(_driveMinutes)}',
                   en: '🚗 Driving: ~${_formatMinutes(_driveMinutes)}',
                 ),
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 14,
+                ),
               ),
               Text(
                 AppLanguageService.tr(
                   lv: '📍 Objekti: ~${_formatMinutes(_visitMinutes)}',
                   en: '📍 Places: ~${_formatMinutes(_visitMinutes)}',
+                ),
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 14,
                 ),
               ),
               Text(
@@ -210,11 +247,19 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                   en: '🕒 Total: ~${_formatMinutes(_totalMinutes)}',
                 ),
                 style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
                   fontWeight: FontWeight.w700,
                 ),
               ),
               if (_driveKm > 0)
-                Text('🛣 ${_driveKm.toStringAsFixed(0)} km'),
+                Text(
+                  '🛣️ ${_driveKm.toStringAsFixed(0)} km',
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 14,
+                  ),
+                ),
             ],
           ),
           _buildRouteLoadIndicator(),
@@ -266,10 +311,10 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
         vertical: 10,
       ),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
+        color: color.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: color.withValues(alpha: 0.35),
+          color: color.withValues(alpha: 0.55),
         ),
       ),
       child: Row(
@@ -308,7 +353,14 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
 
     showModalBottomSheet(
       context: context,
+      backgroundColor: const Color(0xFF211B35),
       showDragHandle: true,
+
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(32),
+        ),
+      ),
       builder: (_) {
         return SafeArea(
           child: Padding(
@@ -318,9 +370,11 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
               children: [
                 CircleAvatar(
                   radius: 30,
+                  backgroundColor: const Color(0xFF6C63FF),
                   child: Icon(
                     _iconForPoi(poi),
                     size: 30,
+                    color: Colors.white,
                   ),
                 ),
                 const SizedBox(width: 16),
@@ -330,8 +384,14 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        poi.name,
+                        poi.id == 'return_to_start'
+                            ? AppLanguageService.tr(
+                          lv: 'Atpakaļ uz sākumpunktu',
+                          en: 'Return to start',
+                        )
+                            : poi.name,
                         style: const TextStyle(
+                          color: Colors.white,
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
                         ),
@@ -339,17 +399,29 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                       const SizedBox(height: 10),
                       Text(
                         infoText,
-                        style: const TextStyle(fontSize: 15),
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 15,
+                          height: 1.4,
+                        ),
                       ),
                       const SizedBox(height: 10),
                       Row(
                         children: [
-                          const Icon(Icons.schedule, size: 18),
+                          const Icon(
+                            Icons.schedule,
+                            size: 18,
+                            color: Color(0xFF10D9D1),
+                          ),
                           const SizedBox(width: 6),
                           Text(
                             AppLanguageService.tr(
                               lv: 'Apmeklējums: ~${poi.visitMinutes} min',
                               en: 'Visit: ~${poi.visitMinutes} min',
+                            ),
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 14,
                             ),
                           ),
                         ],
@@ -358,12 +430,20 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                         const SizedBox(height: 6),
                         Row(
                           children: [
-                            const Icon(Icons.home, size: 18),
+                            const Icon(
+                              Icons.home,
+                              size: 18,
+                              color: Color(0xFF10D9D1),
+                            ),
                             const SizedBox(width: 6),
                             Text(
                               AppLanguageService.tr(
                                 lv: 'Iekštelpu objekts',
                                 en: 'Indoor attraction',
+                              ),
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 14,
                               ),
                             ),
                           ],
@@ -372,6 +452,21 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                       if (poi.infoUrl != null && poi.infoUrl!.isNotEmpty) ...[
                         const SizedBox(height: 12),
                         OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFB5A7FF),
+                            backgroundColor: const Color(0xFF6C63FF).withValues(alpha: 0.12),
+                            side: const BorderSide(
+                              color: Color(0xFF8E7BFF),
+                              width: 1.2,
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
                           onPressed: () async {
                             await launchUrl(
                               Uri.parse(poi.infoUrl!),
@@ -453,23 +548,96 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
         onTap: () => _showPoiInfo(poi),
         child: Column(
           children: [
-            CircleAvatar(
-              radius: 16,
-              child: Text('${index + 1}'),
+            Container(
+              width: 32,
+              height: 32,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                  colors: [
+                    Color(0xFF6C63FF),
+                    Color(0xFF8E7BFF),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                border: Border.all(
+                  color: Colors.white,
+                  width: 1.5,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF6C63FF).withValues(alpha: 0.4),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Text(
+                '${index + 1}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
             ),
             const SizedBox(height: 2),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.9),
-                borderRadius: BorderRadius.circular(8),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: 5,
               ),
-              child: Text(
-                poi.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 11),
+              decoration: BoxDecoration(
+                color: const Color(0xFF211B35).withValues(alpha: 0.94),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: const Color(0xFF8E7BFF),
+                  width: 1.2,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.25),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.place_outlined,
+                    color: Color(0xFFB5A7FF),
+                    size: 14,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      poi.id == 'return_to_start'
+                          ? AppLanguageService.tr(
+                        lv: 'Atpakaļ uz sākumpunktu',
+                        en: 'Return to start',
+                      )
+                          : poi.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 3),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: Color(0xFFB5A7FF),
+                    size: 17,
+                  ),
+                ],
               ),
             ),
           ],
@@ -486,12 +654,49 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
     ];
 
     return Scaffold(
+      backgroundColor: const Color(0xFF171321),
       appBar: AppBar(
-        title: Text(
-          AppLanguageService.tr(
-            lv: 'Maršruta priekšskats (${_route.length})',
-            en: 'Route preview (${_route.length})',
-          ),
+        backgroundColor: const Color(0xFF171321),
+        foregroundColor: Colors.white,
+        elevation: 0,
+        title: Row(
+          children: [
+            Flexible(
+              child: Text(
+                AppLanguageService.tr(
+                  lv: 'Maršruta priekšskats',
+                  en: 'Route preview',
+                ),
+                style: const TextStyle(
+                  fontSize: 23,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Container(
+              width: 36,
+              height: 36,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  colors: [
+                    Color(0xFF6955FF),
+                    Color(0xFF9675FF),
+                  ],
+                ),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                '${_route.length}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
       body: Stack(
@@ -530,9 +735,9 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
             builder: (context, scrollController) {
               return Container(
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.96),
+                  color: const Color(0xFF211A30).withValues(alpha: 0.96),
                   borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(28),
+                    top: Radius.circular(38),
                   ),
                   boxShadow: [
                     BoxShadow(
@@ -553,7 +758,7 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                         width: 56,
                         height: 6,
                         decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.22),
+                          color: Colors.white.withValues(alpha: 0.40),
                           borderRadius: BorderRadius.circular(99),
                         ),
                       ),
@@ -587,14 +792,14 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                               vertical: 10,
                             ),
                             decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(22),
+                              color: Colors.white.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(24),
                               border: Border.all(
-                                color: Colors.black.withValues(alpha: 0.05),
+                                color: Colors.white.withValues(alpha: 0.14),
                               ),
                               boxShadow: [
                                 BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.04),
+                                  color: Colors.black.withValues(alpha: 0.12),
                                   blurRadius: 16,
                                   offset: const Offset(0, 6),
                                 ),
@@ -628,10 +833,16 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
 
                                 Expanded(
                                   child: Text(
-                                    poi.name,
+                                    poi.id == 'return_to_start'
+                                        ? AppLanguageService.tr(
+                                      lv: 'Atpakaļ uz sākumpunktu',
+                                      en: 'Return to start',
+                                    )
+                                        : poi.name,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
+                                      color: Colors.white,
                                       fontSize: 16,
                                       fontWeight: FontWeight.w800,
                                     ),
@@ -640,14 +851,17 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
 
                                 IconButton(
                                   icon: const Icon(Icons.arrow_upward),
+                                  color: Colors.white70,
                                   onPressed: () => _moveUp(index),
                                 ),
                                 IconButton(
                                   icon: const Icon(Icons.arrow_downward),
+                                  color: Colors.white70,
                                   onPressed: () => _moveDown(index),
                                 ),
                                 IconButton(
                                   icon: const Icon(Icons.close),
+                                  color: Colors.redAccent,
                                   onPressed: () => _removePoi(poi),
                                 ),
                               ],

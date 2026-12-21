@@ -14,6 +14,7 @@ import 'package:geolocator/geolocator.dart';
 
 import '../services/weather_direction_service.dart';
 import 'weather_map_new.dart';
+import '../services/ad_interstitial_service.dart';
 
 class NewHomeScreen extends StatefulWidget {
   const NewHomeScreen({super.key});
@@ -72,6 +73,7 @@ class _NewHomeScreenState extends State<NewHomeScreen>
     if (!mounted || !canRequestAds) return;
 
     await MobileAds.instance.initialize();
+    AdInterstitialService.preload();
 
     debugPrint('🏠 HOME: MobileAds initialized');
 

@@ -13,6 +13,8 @@ import '../../services/surprise_weather_service.dart';
 import 'along_route_help_screen.dart';
 import '../../services/along_route_session.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import '../../services/ad_consent_service.dart';
+import '../../widgets/admob_banner.dart';
 
 class AlongRouteInputScreen extends StatefulWidget {
   const AlongRouteInputScreen({super.key});
@@ -410,7 +412,7 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
       12,
     );
   }
-  void _confirmMapPointSelection() {
+  Future<void> _confirmMapPointSelection() async {
     final wasDestination = _pickingDestinationOnMap;
 
     final selectedPoint = LatLon(
@@ -418,8 +420,12 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
       _mapCenter.longitude,
     );
 
+    final placeName = await _geocoding.reverseGeocode(selectedPoint);
+
+    if (!mounted) return;
+
     final suggestion = PlaceSuggestion(
-      name: AppLanguageService.tr(
+      name: placeName ?? AppLanguageService.tr(
         lv: 'Kartes punkts',
         en: 'Map point',
       ),
@@ -427,19 +433,18 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
     );
 
     setState(() {
+      final displayName = placeName ??
+          '${suggestion.name} '
+              '(${selectedPoint.lat.toStringAsFixed(4)}, '
+              '${selectedPoint.lon.toStringAsFixed(4)})';
+
       if (wasDestination) {
         _selectedDestination = suggestion;
-        _destinationController.text =
-        '${suggestion.name} '
-            '(${selectedPoint.lat.toStringAsFixed(4)}, '
-            '${selectedPoint.lon.toStringAsFixed(4)})';
+        _destinationController.text = displayName;
         _destinationSuggestions = [];
       } else {
         _selectedStart = suggestion;
-        _startController.text =
-        '${suggestion.name} '
-            '(${selectedPoint.lat.toStringAsFixed(4)}, '
-            '${selectedPoint.lon.toStringAsFixed(4)})';
+        _startController.text = displayName;
         _startSuggestions = [];
       }
 
@@ -862,12 +867,12 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
 
               Expanded(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Container(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: 0.07),
                           borderRadius: BorderRadius.circular(24),
@@ -908,14 +913,14 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
                               onMicTap: () => _startVoiceInput(true),
                             ),
 
-                            const SizedBox(height: 8),
+                            const SizedBox(height: 6),
 
                             Align(
                               alignment: Alignment.centerLeft,
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 14,
-                                  vertical: 7,
+                                  vertical: 5.5,
                                 ),
                                 decoration: BoxDecoration(
                                   color: const Color(0xFF10D9D1),
@@ -954,7 +959,7 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
                             ),
 
                             Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              padding: const EdgeInsets.symmetric(vertical: 3),
                               child: Row(
                                 children: [
                                   Expanded(
@@ -966,10 +971,10 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
                                     padding: const EdgeInsets.symmetric(horizontal: 12),
                                     child: InkWell(
                                       onTap: _swapStartDestination,
-                                      borderRadius: BorderRadius.circular(22),
+                                      borderRadius: BorderRadius.circular(18),
                                       child: Container(
-                                      width: 44,
-                                      height: 44,
+                                      width: 36,
+                                      height: 36,
                                       decoration: BoxDecoration(
                                         color: turquoise,
                                         shape: BoxShape.circle,
@@ -984,7 +989,7 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
                                       child: const Icon(
                                         Icons.swap_vert_rounded,
                                         color: Color(0xFF071C25),
-                                        size: 28,
+                                        size: 23,
                                       ),
                                     ),
                                   ),
@@ -998,7 +1003,7 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
                               ),
                             ),
 
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 3),
 
                             _buildLocationCard(
                               title: AppLanguageService.tr(
@@ -1030,10 +1035,10 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
                         ),
                       ),
 
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 4),
 
                       Container(
-                        height: 205,
+                        height: 190,
                         clipBehavior: Clip.antiAlias,
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(24),
@@ -1053,8 +1058,15 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
                           options: MapOptions(
                             initialCenter: _mapCenter,
                             initialZoom: 7.2,
-                            interactionOptions: const InteractionOptions(
-                              flags: InteractiveFlag.none,
+                            onPositionChanged: (camera, hasGesture) {
+                              if (_pickingPointOnMap) {
+                                _mapCenter = camera.center;
+                              }
+                            },
+                            interactionOptions: InteractionOptions(
+                              flags: _pickingPointOnMap
+                                  ? InteractiveFlag.drag | InteractiveFlag.pinchZoom
+                                  : InteractiveFlag.none,
                             ),
                           ),
                           children: [
@@ -1138,6 +1150,35 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
                                   ),
                               ],
                             ),
+                            if (_pickingPointOnMap)
+                              const IgnorePointer(
+                                child: Center(
+                                  child: Icon(
+                                    Icons.my_location_rounded,
+                                    color: Color(0xFF10D9D1),
+                                    size: 36,
+                                  ),
+                                ),
+                              ),
+                            if (_pickingPointOnMap)
+                              Positioned(
+                                bottom: 10,
+                                left: 12,
+                                right: 12,
+                                child: ElevatedButton(
+                                  onPressed: _confirmMapPointSelection,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF10D9D1),
+                                    foregroundColor: const Color(0xFF071C25),
+                                  ),
+                                  child: Text(
+                                    AppLanguageService.tr(
+                                      lv: 'Apstiprināt punktu',
+                                      en: 'Confirm point',
+                                    ),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -1173,6 +1214,14 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
                   ),
                 ),
               ),
+              if (AdConsentService.canRequestAds &&
+                  MediaQuery.of(context).viewInsets.bottom == 0)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Center(
+                    child: AdMobBanner(),
+                  ),
+                ),
             ],
           ),
         ),
@@ -1197,7 +1246,7 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
         Container(
           padding: const EdgeInsets.symmetric(
             horizontal: 14,
-            vertical: 7,
+            vertical: 6,
           ),
           decoration: BoxDecoration(
             color: const Color(0xFF10D9D1),
@@ -1217,7 +1266,7 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
           ),
         ),
 
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
 
         TextField(
           controller: controller,
@@ -1227,7 +1276,7 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
             isDense: true,
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 14,
-              vertical: 15,
+              vertical: 12,
             ),
             prefixIcon: Icon(
               icon,

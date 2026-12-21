@@ -12,6 +12,7 @@ import 'along_route_preview_screen.dart';
 import 'package:flutter_map_vector_tiles/flutter_map_vector_tiles.dart' as vt;
 import 'package:url_launcher/url_launcher.dart';
 import '../../services/along_route_session.dart';
+import '../../services/ad_interstitial_service.dart';
 
 class AlongRouteMapScreen extends StatefulWidget {
   
@@ -1034,6 +1035,9 @@ class _AlongRouteMapScreenState extends State<AlongRouteMapScreen>
                             height: 50,
                             child: ElevatedButton.icon(
                               onPressed: () async {
+                                await AdInterstitialService.showIfReady();
+
+                                if (!mounted) return;
                                 final updatedPois =
                                 await Navigator.push<List<Poi>>(
                                   context,

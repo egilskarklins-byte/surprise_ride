@@ -10,6 +10,7 @@ import '../../services/poi_history_service.dart';
 import '../../services/route_history_service.dart';
 import '../../services/simple_route_builder.dart';
 import 'route_map_screen.dart';
+import '../../services/ad_interstitial_service.dart';
 
 class SurprisePoiResultsScreen extends StatefulWidget {
   final List<Poi> pois;
@@ -365,6 +366,7 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
         shortDescription: poi.shortDescription,
         infoUrl: poi.infoUrl,
         categories: poi.categories,
+        needsDrivableAccess: poi.needsDrivableAccess,
         isIndoor: poi.isIndoor,
       );
     }).toList();
@@ -705,6 +707,10 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
 
     if (!mounted) return;
 
+    await AdInterstitialService.showIfReady();
+
+    if (!mounted) return;
+
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -874,22 +880,44 @@ class _SurprisePoiResultsScreenState extends State<SurprisePoiResultsScreen>
                             color: Colors.white,
                           ),
                           const SizedBox(width: 10),
-                          Text(
-                            selectedPois.isEmpty
-                                ? AppLanguageService.tr(
-                              lv: 'Izvēlies vietas',
-                              en: 'Choose places',
-                            )
-                                : AppLanguageService.tr(
-                              lv: 'Parādīt maršrutu (${selectedPois.length})',
-                              en: 'Show route (${selectedPois.length})',
-                            ),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
+                          Flexible(
+                            child: Text(
+                              selectedPois.isEmpty
+                                  ? AppLanguageService.tr(
+                                lv: 'Izvēlies vietas',
+                                en: 'Choose places',
+                              )
+                                  : AppLanguageService.tr(
+                                lv: 'Parādīt maršrutu',
+                                en: 'Show route',
+                              ),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
+                          if (selectedPois.isNotEmpty) ...[
+                            const SizedBox(width: 10),
+                            Container(
+                              width: 30,
+                              height: 30,
+                              alignment: Alignment.center,
+                              decoration: const BoxDecoration(
+                                color: Colors.white,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Text(
+                                '${selectedPois.length}',
+                                style: const TextStyle(
+                                  color: Color(0xFF6C63FF),
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),

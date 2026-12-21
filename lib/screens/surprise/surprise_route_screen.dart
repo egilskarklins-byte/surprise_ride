@@ -9,6 +9,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../../widgets/admob_banner.dart';
 import '../../services/poi_history_service.dart';
 import 'route_map_screen.dart';
+import '../../services/drivable_access_service.dart';
 
 class SurpriseRouteScreen extends StatefulWidget {
   final List<Poi> route;
@@ -30,6 +31,8 @@ class _SurpriseRouteScreenState extends State<SurpriseRouteScreen> {
   final PoiHistoryService _historyService = PoiHistoryService();
   final Set<String> _visitedPoiIds = {};
   bool _canRequestAds = false;
+  final DrivableAccessService _drivableAccessService =
+  DrivableAccessService();
 
   @override
   void initState() {
@@ -98,14 +101,33 @@ class _SurpriseRouteScreenState extends State<SurpriseRouteScreen> {
       );
       return;
     }
+    final navigationPoints = <LatLon>[];
 
+    for (final poi in visibleRoute) {
+      if (!poi.needsDrivableAccess) {
+        navigationPoints.add(poi.location);
+        continue;
+      }
+
+      final lookup = await _drivableAccessService
+          .findNearestDrivablePointDetailed(poi.location);
+
+      if (!mounted || !context.mounted) return;
+
+      if (lookup.status == DrivableAccessLookupStatus.found &&
+          lookup.access != null) {
+        navigationPoints.add(lookup.access!.point);
+      } else {
+        navigationPoints.add(poi.location);
+      }
+    }
     final queryParameters = <String, String>{
       'api': '1',
       'origin': '${widget.start.lat},${widget.start.lon}',
       'destination': '${widget.start.lat},${widget.start.lon}',
       'travelmode': 'driving',
-      'waypoints': visibleRoute
-          .map((p) => '${p.location.lat},${p.location.lon}')
+      'waypoints': navigationPoints
+          .map((p) => '${p.lat},${p.lon}')
           .join('|'),
     };
 
@@ -114,7 +136,7 @@ class _SurpriseRouteScreenState extends State<SurpriseRouteScreen> {
       '/maps/dir/',
       queryParameters,
     );
-
+    debugPrint('SURPRISE GOOGLE MAPS URL: $uri');
     final launched = await launchUrl(
       uri,
       mode: LaunchMode.externalApplication,
@@ -139,7 +161,12 @@ class _SurpriseRouteScreenState extends State<SurpriseRouteScreen> {
     final visibleRoute = _visibleRoute;
 
     return Scaffold(
+      backgroundColor: const Color(0xFF0B2028),
       appBar: AppBar(
+        backgroundColor: const Color(0xFF0B2028),
+        foregroundColor: Colors.white,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
         title: Text(
           AppLanguageService.tr(
             lv: 'Ģenerētais maršruts',
@@ -163,13 +190,13 @@ class _SurpriseRouteScreenState extends State<SurpriseRouteScreen> {
             ),
             decoration: BoxDecoration(
               color: isVisited
-                  ? const Color(0xFFEFFAF3)
-                  : Colors.white.withValues(alpha: 0.94),
+                  ? const Color(0xFF12382F)
+                  : const Color(0xFF142F3B),
               borderRadius: BorderRadius.circular(22),
               border: Border.all(
                 color: isVisited
-                    ? Colors.green.withValues(alpha: 0.25)
-                    : Colors.black.withValues(alpha: 0.05),
+                    ? const Color(0xFF57D38C).withValues(alpha: 0.35)
+                    : const Color(0xFF10D9D1).withValues(alpha: 0.15),
               ),
               boxShadow: [
                 BoxShadow(
@@ -224,6 +251,7 @@ class _SurpriseRouteScreenState extends State<SurpriseRouteScreen> {
                           fontSize: 17,
                           height: 1.15,
                           fontWeight: FontWeight.w800,
+                          color: Colors.white,
                         ),
                       ),
                       const SizedBox(height: 5),
@@ -234,8 +262,8 @@ class _SurpriseRouteScreenState extends State<SurpriseRouteScreen> {
                         style: TextStyle(
                           fontSize: 14,
                           color: isVisited
-                              ? Colors.green.shade700
-                              : Colors.black54,
+                              ? const Color(0xFF57D38C)
+                              : const Color(0xFF9BB5C1),
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -256,8 +284,8 @@ class _SurpriseRouteScreenState extends State<SurpriseRouteScreen> {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(18),
                         color: isVisited
-                            ? Colors.green.withValues(alpha: 0.12)
-                            : const Color(0xFF6C63FF).withValues(alpha: 0.10),
+                            ? const Color(0xFF57D38C).withValues(alpha: 0.18)
+                            : const Color(0xFF10D9D1).withValues(alpha: 0.15),
                       ),
                       child: Text(
                         isVisited
@@ -269,8 +297,8 @@ class _SurpriseRouteScreenState extends State<SurpriseRouteScreen> {
                         style: TextStyle(
                           fontSize: 14,
                           color: isVisited
-                              ? Colors.green.shade700
-                              : const Color(0xFF6C63FF),
+                              ? const Color(0xFF57D38C)
+                              : const Color(0xFF10D9D1),
                           fontWeight: FontWeight.w800,
                         ),
                       ),
@@ -297,6 +325,18 @@ class _SurpriseRouteScreenState extends State<SurpriseRouteScreen> {
               width: double.infinity,
               height: 52,
               child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF10D9D1),
+                  foregroundColor: const Color(0xFF0B2028),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  textStyle: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
                 onPressed: visibleRoute.isEmpty
                     ? null
                     : () {
@@ -324,6 +364,21 @@ class _SurpriseRouteScreenState extends State<SurpriseRouteScreen> {
               width: double.infinity,
               height: 52,
               child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF10D9D1),
+                  backgroundColor: const Color(0xFF142F3B),
+                  side: const BorderSide(
+                    color: Color(0xFF10D9D1),
+                    width: 1.2,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  textStyle: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
                 onPressed: visibleRoute.isEmpty
                     ? null
                     : () => _openInGoogleMaps(context),
