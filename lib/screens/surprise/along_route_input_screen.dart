@@ -1155,8 +1155,18 @@ class _AlongRouteInputScreenState extends State<AlongRouteInputScreen> {
                                 child: Center(
                                   child: Icon(
                                     Icons.my_location_rounded,
-                                    color: Color(0xFF10D9D1),
+                                    color: Color(0xFF087A45),
                                     size: 36,
+                                    shadows: [
+                                      Shadow(
+                                        color: Colors.white,
+                                        blurRadius: 5,
+                                      ),
+                                      Shadow(
+                                        color: Colors.white,
+                                        blurRadius: 3,
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),

@@ -171,7 +171,14 @@ class PoiHistoryService {
 
     await saveHistory(history);
   }
+  Future<Set<String>> loadVisitedPoiIds(List<Poi> pois) async {
+    final history = await loadHistory();
 
+    return pois
+        .where((poi) => history[_poiKey(poi)]?.visited == true)
+        .map((poi) => poi.id)
+        .toSet();
+  }
   String _poiKey(Poi poi) {
     final name = poi.name.trim().toLowerCase();
     final lat = poi.location.lat.toStringAsFixed(5);

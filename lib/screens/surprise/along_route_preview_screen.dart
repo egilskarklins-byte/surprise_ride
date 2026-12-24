@@ -33,7 +33,14 @@ class AlongRoutePreviewScreen extends StatefulWidget {
       _AlongRoutePreviewScreenState();
 }
 
-class _AlongRoutePreviewScreenState extends State<AlongRoutePreviewScreen> {
+class _AlongRoutePreviewScreenState
+    extends State<AlongRoutePreviewScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _handlePulseController;
+  final DraggableScrollableController _previewSheetController =
+  DraggableScrollableController();
+
+  bool _isPreviewSheetCollapsed = true;
   final CityDirectionService _cityDirectionService =
   const CityDirectionService();
 
@@ -63,6 +70,12 @@ class _AlongRoutePreviewScreenState extends State<AlongRoutePreviewScreen> {
   @override
   void initState() {
     super.initState();
+    _handlePulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    )..repeat(reverse: true);
+
+    _previewSheetController.addListener(_onPreviewSheetChanged);
     _loadRouteCities();
     _selectedPois = List<Poi>.from(widget.pois);
 
@@ -81,6 +94,31 @@ class _AlongRoutePreviewScreenState extends State<AlongRoutePreviewScreen> {
     _previewDurationSeconds = widget.durationMinutes * 60;
 
     _buildPreviewRoute();
+  }
+  void _onPreviewSheetChanged() {
+    if (!mounted || !_previewSheetController.isAttached) return;
+
+    final isCollapsed = _previewSheetController.size <= 0.35;
+
+    if (isCollapsed == _isPreviewSheetCollapsed) return;
+
+    setState(() {
+      _isPreviewSheetCollapsed = isCollapsed;
+    });
+
+    if (isCollapsed) {
+      _handlePulseController.repeat(reverse: true);
+    } else {
+      _handlePulseController.stop();
+      _handlePulseController.value = 0;
+    }
+  }
+  @override
+  void dispose() {
+    _previewSheetController.removeListener(_onPreviewSheetChanged);
+    _previewSheetController.dispose();
+    _handlePulseController.dispose();
+    super.dispose();
   }
   Future<void> _loadRouteCities() async {
     final route = widget.routePoints
@@ -832,6 +870,7 @@ class _AlongRoutePreviewScreenState extends State<AlongRoutePreviewScreen> {
           // APAKŠĒJAIS GLASS PANELIS
           // =========================================================
           DraggableScrollableSheet(
+            controller: _previewSheetController,
             initialChildSize: 0.32,
             minChildSize: 0.20,
             maxChildSize: 0.88,
@@ -871,15 +910,31 @@ class _AlongRoutePreviewScreenState extends State<AlongRoutePreviewScreen> {
                   children: [
                     // Drag rokturis
                     Center(
-                      child: Container(
-                        width: 48,
-                        height: 5,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF16D7D2)
-                              .withValues(alpha: 0.55),
-                          borderRadius:
-                          BorderRadius.circular(20),
-                        ),
+                      child: AnimatedBuilder(
+                        animation: _handlePulseController,
+                        builder: (context, child) {
+                          final pulse = Curves.easeInOut.transform(
+                            _handlePulseController.value,
+                          );
+
+                          return Transform.scale(
+                            scaleX: 1.65,
+                            scaleY: 0.65,
+                            child: Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 32,
+                              color: const Color(0xFF16D7D2)
+                                  .withValues(alpha: 0.55 + 0.45 * pulse),
+                              shadows: [
+                                Shadow(
+                                  color: const Color(0xFF16D7D2)
+                                      .withValues(alpha: 0.85 * pulse),
+                                  blurRadius: 16 * pulse,
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     ),
 

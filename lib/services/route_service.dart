@@ -8,11 +8,13 @@ class RouteResult {
   final List<LatLon> points;
   final double distanceMeters;
   final double durationSeconds;
+  final List<LatLon> snappedWaypoints;
 
   const RouteResult({
     required this.points,
     required this.distanceMeters,
     required this.durationSeconds,
+    this.snappedWaypoints = const [],
   });
 }
 
@@ -69,10 +71,20 @@ class RouteService {
       );
     }).toList();
 
+    final snappedWaypoints = (data['waypoints'] as List? ?? [])
+        .map((w) {
+      final location = w['location'] as List;
+      return LatLon(
+        (location[1] as num).toDouble(),
+        (location[0] as num).toDouble(),
+      );
+    }).toList();
+
     return RouteResult(
       points: routePoints,
       distanceMeters: (route['distance'] as num?)?.toDouble() ?? 0,
       durationSeconds: (route['duration'] as num?)?.toDouble() ?? 0,
+      snappedWaypoints: snappedWaypoints,
     );
   }
   Future<RouteResult> fetchWalkingRouteWithStats(

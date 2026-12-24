@@ -7,6 +7,7 @@ import '../../models/geo.dart';
 import '../../models/poi.dart';
 import '../../services/route_service.dart';
 import '../../services/drivable_access_service.dart';
+import '../../services/poi_history_service.dart';
 
 class RouteMapScreen extends StatefulWidget {
   final List<Poi> route;
@@ -36,14 +37,46 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
   double _driveKm = 0;
   bool _loadingRouteStats = false;
   final _routeService = RouteService();
-
+  final _historyService = PoiHistoryService();
+  final Set<String> _visitedPoiIds = {};
+  final Set<String> _problematicPoiIds = {};
   @override
   void initState() {
     super.initState();
     _route = List<Poi>.from(widget.route);
     _loadRoute();
+    _loadVisitedPois();
   }
+  Future<void> _loadVisitedPois() async {
+    final visitedIds =
+    await _historyService.loadVisitedPoiIds(_route);
 
+    if (!mounted) return;
+
+    setState(() {
+      _visitedPoiIds.addAll(visitedIds);
+    });
+  }
+  Future<void> _markVisited(Poi poi) async {
+    await _historyService.markVisited(poi);
+
+    if (!mounted) return;
+
+    setState(() {
+      _visitedPoiIds.add(poi.id);
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          AppLanguageService.tr(
+            lv: '${poi.name} atzīmēts kā apmeklēts',
+            en: '${poi.name} marked as visited',
+          ),
+        ),
+      ),
+    );
+  }
   Future<void> _loadRoute() async {
     final requestId = ++_routeRequestId;
     setState(() {
@@ -79,6 +112,26 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
     if (!mounted || requestId != _routeRequestId) return;
 
     setState(() {
+      _problematicPoiIds.clear();
+
+      if (result.snappedWaypoints.length == _route.length + 2) {
+        const distance = ll.Distance();
+
+        for (int i = 0; i < _route.length; i++) {
+          final poi = _route[i];
+          final snapped = result.snappedWaypoints[i + 1];
+
+          final meters = distance.as(
+            ll.LengthUnit.Meter,
+            ll.LatLng(poi.location.lat, poi.location.lon),
+            ll.LatLng(snapped.lat, snapped.lon),
+          );
+
+          if (meters > 500) {
+            _problematicPoiIds.add(poi.id);
+          }
+        }
+      }
       _routePolyline = result.points
           .map((p) => ll.LatLng(p.lat, p.lon))
           .toList();
@@ -397,6 +450,20 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
+                      if (_problematicPoiIds.contains(poi.id)) ...[
+                        Text(
+                          AppLanguageService.tr(
+                            lv: '⚠ Iespējams, šis objekts nav sasniedzams ar automašīnu. Google Maps var neizveidot maršrutu. Apsveriet šī objekta izņemšanu no maršruta.',
+                            en: '⚠ This place may not be accessible by car. Google Maps may fail to create a route. Consider removing this place from the route.',
+                          ),
+                          style: const TextStyle(
+                            color: Color(0xFFFFAB40),
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       Text(
                         infoText,
                         style: const TextStyle(
@@ -449,6 +516,42 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                           ],
                         ),
                       ],
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: _visitedPoiIds.contains(poi.id)
+                            ? null
+                            : () async {
+                          await _markVisited(poi);
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF57D38C),
+                          disabledForegroundColor: const Color(0xFF57D38C),
+                          backgroundColor: const Color(0xFF57D38C)
+                              .withValues(alpha: 0.12),
+                          side: const BorderSide(
+                            color: Color(0xFF57D38C),
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        icon: Icon(
+                          _visitedPoiIds.contains(poi.id)
+                              ? Icons.check_circle
+                              : Icons.check_circle_outline,
+                        ),
+                        label: Text(
+                          _visitedPoiIds.contains(poi.id)
+                              ? AppLanguageService.tr(
+                            lv: 'Apmeklēts',
+                            en: 'Visited',
+                          )
+                              : AppLanguageService.tr(
+                            lv: 'Atzīmēt kā apmeklētu',
+                            en: 'Mark as visited',
+                          ),
+                        ),
+                      ),
                       if (poi.infoUrl != null && poi.infoUrl!.isNotEmpty) ...[
                         const SizedBox(height: 12),
                         OutlinedButton.icon(
@@ -540,6 +643,7 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
   }
 
   Marker _poiMarker(Poi poi, int index) {
+    final isProblematic = _problematicPoiIds.contains(poi.id);
     return Marker(
       point: ll.LatLng(poi.location.lat, poi.location.lon),
       width: 150,
@@ -554,8 +658,13 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                gradient: const LinearGradient(
-                  colors: [
+                gradient: LinearGradient(
+                  colors: isProblematic
+                      ? const [
+                    Color(0xFFFF6D00),
+                    Color(0xFFFFAB40),
+                  ]
+                      : const [
                     Color(0xFF6C63FF),
                     Color(0xFF8E7BFF),
                   ],
@@ -568,14 +677,17 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: const Color(0xFF6C63FF).withValues(alpha: 0.4),
+                    color: (isProblematic
+                        ? const Color(0xFFFF6D00)
+                        : const Color(0xFF6C63FF))
+                        .withValues(alpha: 0.4),
                     blurRadius: 6,
                     offset: const Offset(0, 2),
                   ),
                 ],
               ),
               child: Text(
-                '${index + 1}',
+                isProblematic ? '!' : '${index + 1}',
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 15,
