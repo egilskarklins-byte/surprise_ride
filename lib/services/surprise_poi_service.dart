@@ -1296,33 +1296,10 @@ out center tags;
     final query = '''
 [out:json][timeout:60];
 (
-  node(around:$radiusMeters,${center.lat},${center.lon})["tourism"="attraction"];
-  way(around:$radiusMeters,${center.lat},${center.lon})["tourism"="attraction"];
-  relation(around:$radiusMeters,${center.lat},${center.lon})["tourism"="attraction"];
-
-  node(around:$radiusMeters,${center.lat},${center.lon})["tourism"="museum"];
-  way(around:$radiusMeters,${center.lat},${center.lon})["tourism"="museum"];
-  relation(around:$radiusMeters,${center.lat},${center.lon})["tourism"="museum"];
-
-  node(around:$radiusMeters,${center.lat},${center.lon})["tourism"="gallery"];
-  way(around:$radiusMeters,${center.lat},${center.lon})["tourism"="gallery"];
-  relation(around:$radiusMeters,${center.lat},${center.lon})["tourism"="gallery"];
-
-  node(around:$radiusMeters,${center.lat},${center.lon})["tourism"="viewpoint"];
-  way(around:$radiusMeters,${center.lat},${center.lon})["tourism"="viewpoint"];
-  relation(around:$radiusMeters,${center.lat},${center.lon})["tourism"="viewpoint"];
-
-  node(around:$radiusMeters,${center.lat},${center.lon})["leisure"="park"];
-  way(around:$radiusMeters,${center.lat},${center.lon})["leisure"="park"];
-  relation(around:$radiusMeters,${center.lat},${center.lon})["leisure"="park"];
-
-  node(around:$radiusMeters,${center.lat},${center.lon})["natural"];
-  way(around:$radiusMeters,${center.lat},${center.lon})["natural"];
-  relation(around:$radiusMeters,${center.lat},${center.lon})["natural"];
-
-  node(around:$radiusMeters,${center.lat},${center.lon})["historic"];
-  way(around:$radiusMeters,${center.lat},${center.lon})["historic"];
-  relation(around:$radiusMeters,${center.lat},${center.lon})["historic"];
+  nwr(around:$radiusMeters,${center.lat},${center.lon})["tourism"~"^(attraction|museum|gallery|viewpoint)\$"];
+  nwr(around:$radiusMeters,${center.lat},${center.lon})["leisure"="park"];
+  nwr(around:$radiusMeters,${center.lat},${center.lon})["natural"];
+  nwr(around:$radiusMeters,${center.lat},${center.lon})["historic"];
 );
 out center tags;
 ''';

@@ -8,6 +8,7 @@ import '../../models/poi.dart';
 import '../../services/route_service.dart';
 import '../../services/drivable_access_service.dart';
 import '../../services/poi_history_service.dart';
+import '../../services/geocoding_service.dart';
 
 class RouteMapScreen extends StatefulWidget {
   final List<Poi> route;
@@ -397,6 +398,11 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
   }
 
   void _showPoiInfo(Poi poi) {
+    final isReturnToStart = poi.id == 'return_to_start';
+
+    final startPlaceFuture = isReturnToStart
+        ? GeocodingService().reverseGeocode(widget.start)
+        : null;
     final infoText = poi.shortDescription?.trim().isNotEmpty == true
         ? poi.shortDescription!.trim()
         : AppLanguageService.tr(
@@ -425,7 +431,9 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                   radius: 30,
                   backgroundColor: const Color(0xFF6C63FF),
                   child: Icon(
-                    _iconForPoi(poi),
+                    poi.id == 'return_to_start'
+                        ? Icons.home_rounded
+                        : _iconForPoi(poi),
                     size: 30,
                     color: Colors.white,
                   ),
@@ -464,6 +472,29 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                         ),
                         const SizedBox(height: 10),
                       ],
+                      if (isReturnToStart)
+                        FutureBuilder<String?>(
+                          future: startPlaceFuture,
+                          builder: (context, snapshot) {
+                            return Text(
+                              snapshot.connectionState == ConnectionState.waiting
+                                  ? AppLanguageService.tr(
+                                lv: 'Nosaka sākuma vietu...',
+                                en: 'Finding starting location...',
+                              )
+                                  : snapshot.data ?? AppLanguageService.tr(
+                                lv: 'Maršruta sākuma un beigu punkts.',
+                                en: 'Starting and ending point of the route.',
+                              ),
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 15,
+                                height: 1.4,
+                              ),
+                            );
+                          },
+                        )
+                      else
                       Text(
                         infoText,
                         style: const TextStyle(
@@ -473,7 +504,8 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      Row(
+                      if (poi.id != 'return_to_start')
+                        Row(
                         children: [
                           const Icon(
                             Icons.schedule,
@@ -517,7 +549,8 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                         ),
                       ],
                       const SizedBox(height: 12),
-                      OutlinedButton.icon(
+                      if (poi.id != 'return_to_start')
+                        OutlinedButton.icon(
                         onPressed: _visitedPoiIds.contains(poi.id)
                             ? null
                             : () async {
@@ -584,7 +617,7 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                             ),
                           ),
                         ),
-                      ] else ...[
+                      ] else if (poi.id != 'return_to_start') ...[
                         const SizedBox(height: 12),
                         Row(
                           children: [
@@ -702,7 +735,19 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                 vertical: 5,
               ),
               decoration: BoxDecoration(
-                color: const Color(0xFF211B35).withValues(alpha: 0.94),
+                color: poi.id == 'return_to_start'
+                    ? null
+                    : const Color(0xFF211B35).withValues(alpha: 0.94),
+                gradient: poi.id == 'return_to_start'
+                    ? const LinearGradient(
+                  colors: [
+                    Color(0xFF6C63FF),
+                    Color(0xFF8E7BFF),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                )
+                    : null,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
                   color: const Color(0xFF8E7BFF),
