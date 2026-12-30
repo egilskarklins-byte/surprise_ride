@@ -1,0 +1,38 @@
+name: Android Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Surprise Ride
+        uses: actions/checkout@v4
+        with:
+          ref: surprise-ride-ui-2
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build test APK
+        env:
+          GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
+        run: |
+          test -n "$GEOAPIFY_API_KEY"
+          flutter build apk --debug --dart-define=GEOAPIFY_API_KEY="$GEOAPIFY_API_KEY"
