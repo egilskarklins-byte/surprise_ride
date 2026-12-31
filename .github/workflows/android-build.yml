@@ -26,9 +26,17 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.38.10'
 
       - name: Install dependencies
         run: flutter pub get
+
+      # The project's release signing configuration reads key.properties even
+      # during debug configuration. Supply only a temporary test keystore here.
+      - name: Prepare temporary debug signing configuration
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test-only.jks" -storetype JKS -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Android Debug,O=Android,C=US"
+          printf 'storeFile=%s\nstorePassword=android\nkeyAlias=androiddebugkey\nkeyPassword=android\n' "$RUNNER_TEMP/test-only.jks" > android/key.properties
 
       - name: Build test APK
         env:
