@@ -1,0 +1,111 @@
+name: Android Release AAB
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_name:
+        description: 'Release version name (e.g. 2.0.10)'
+        required: true
+        default: '2.0.10'
+        type: string
+      build_number:
+        description: 'Unused Play Console versionCode, higher than all previous uploads'
+        required: true
+        type: string
+      source_ref:
+        description: 'Reviewed source commit SHA'
+        required: true
+        default: 'f914f6dae3d8600ea7d15362f9c851c52200cb6a'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate release inputs
+        env:
+          BUILD_NAME: ${{ inputs.build_name }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", os.environ["BUILD_NAME"]), "Invalid build name"
+          n = os.environ["BUILD_NUMBER"]
+          assert re.fullmatch(r"[1-9][0-9]{0,9}", n) and 28 < int(n) <= 2100000000, "Invalid build number"
+          assert re.fullmatch(r"[0-9a-f]{40}", os.environ["SOURCE_REF"]), "Use a reviewed full commit SHA"
+          PY
+
+      - name: Checkout reviewed Surprise Ride source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.10'
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      # Modify only this runner's checkout. The real upload key remains on the phone.
+      - name: Prepare unsigned release configuration
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle.kts")
+          text = p.read_text()
+          # Match the existing project configuration exactly; fail if it changes.
+          block = "    signingConfigs {\n        create(\"release\") {\n            keyAlias = keystoreProperties[\"keyAlias\"] as String\n            keyPassword = keystoreProperties[\"keyPassword\"] as String\n            storeFile = file(keystoreProperties[\"storeFile\"] as String)\n            storePassword = keystoreProperties[\"storePassword\"] as String\n        }\n    }\n"
+          line = '            signingConfig = signingConfigs.getByName("release")\n'
+          assert text.count(block) == 1 and text.count(line) == 1, "Signing configuration changed; review workflow"
+          p.write_text(text.replace(block, "").replace(line, ""))
+          PY
+
+      - name: Build unsigned release AAB with production ads and autocomplete
+        env:
+          BUILD_NAME: ${{ inputs.build_name }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$GEOAPIFY_API_KEY"
+          flutter build appbundle --release --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" --dart-define=PRODUCTION_ADS=true --dart-define=GEOAPIFY_API_KEY="$GEOAPIFY_API_KEY"
+
+      - name: Verify and encrypt unsigned AAB
+        env:
+          APK_ARTIFACT_PASSWORD: ${{ secrets.APK_ARTIFACT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$APK_ARTIFACT_PASSWORD"
+          BUNDLE=build/app/outputs/bundle/release/app-release.aab
+          test -s "$BUNDLE"
+          python3 - "$BUNDLE" <<'PY'
+          import sys, zipfile, re
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert "BundleConfig.pb" in z.namelist()
+              assert "base/manifest/AndroidManifest.xml" in z.namelist()
+              assert not any(re.match(r"^META-INF/[^/]+\.(SF|RSA|DSA|EC)$", n, re.I) for n in z.namelist()), "Bundle must be unsigned"
+              assert z.testzip() is None, "Corrupt bundle"
+          PY
+          printf '%s\n' "$APK_ARTIFACT_PASSWORD" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 --output "$RUNNER_TEMP/surprise-release-unsigned.aab.gpg" "$BUNDLE"
+
+      - name: Upload encrypted unsigned AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: surprise-release-aab-encrypted
+          path: ${{ runner.temp }}/surprise-release-unsigned.aab.gpg
+          if-no-files-found: error
+          retention-days: 3
