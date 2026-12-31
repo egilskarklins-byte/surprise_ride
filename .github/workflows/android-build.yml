@@ -44,3 +44,20 @@ jobs:
         run: |
           test -n "$GEOAPIFY_API_KEY"
           flutter build apk --debug --dart-define=GEOAPIFY_API_KEY="$GEOAPIFY_API_KEY"
+
+      - name: Encrypt test APK for download
+        env:
+          APK_ARTIFACT_PASSWORD: ${{ secrets.APK_ARTIFACT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$APK_ARTIFACT_PASSWORD"
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+          printf '%s\n' "$APK_ARTIFACT_PASSWORD" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 --output "$RUNNER_TEMP/surprise-debug.apk.gpg" build/app/outputs/flutter-apk/app-debug.apk
+
+      - name: Upload encrypted test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: surprise-debug-encrypted
+          path: ${{ runner.temp }}/surprise-debug.apk.gpg
+          if-no-files-found: error
+          retention-days: 3
